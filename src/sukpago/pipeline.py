@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import queue
+import sys
 from concurrent.futures import ThreadPoolExecutor
 import threading
 import time
@@ -29,6 +30,16 @@ if TYPE_CHECKING:
 
 TICK_S = 0.1
 LEVEL_EVERY_S = 0.2
+DEAD_MIC_S = 3.0  # 이만큼 계속 완전한 0만 들어오면 마이크 권한·장치 문제로 본다
+
+if sys.platform == "darwin":
+    DEAD_MIC_HINT = ("마이크 소리가 전혀 들어오지 않습니다. 시스템 설정 → 개인정보 보호 및 보안 → 마이크에서 "
+                     "이 프로그램을 실행한 앱(터미널, PyCharm 등)을 켜고 다시 실행하세요.")
+elif sys.platform == "win32":
+    DEAD_MIC_HINT = ("마이크 소리가 전혀 들어오지 않습니다. 설정 → 개인 정보 → 마이크에서 "
+                     "'데스크톱 앱이 마이크에 액세스하도록 허용'을 켜고, 기본 녹음 장치를 확인하세요.")
+else:
+    DEAD_MIC_HINT = "마이크 소리가 전혀 들어오지 않습니다. 마이크 권한과 기본 녹음 장치를 확인하세요."
 DELAY_AT = 3
 _STOP = object()
 
@@ -203,6 +214,8 @@ class Pipeline:
         last_partial = ""
         last_tick = self._clock()
         last_level = None
+        dead_since = None   # 완전한 0이 들어오기 시작한 시각
+        dead_warned = False
 
         def handle(events) -> None:
             nonlocal last_partial
@@ -233,6 +246,17 @@ class Pipeline:
                 break
             if item is not None:
                 now = self._clock()
+                # 권한이 없으면 macOS·Windows는 오류 없이 0만 보낸다. 조용한 교실(작지만 0은 아님)과 구분된다.
+                if not np.any(item):
+                    dead_since = now if dead_since is None else dead_since
+                    if not dead_warned and now - dead_since >= DEAD_MIC_S:
+                        dead_warned = True
+                        self._emit(Status("mic_error", DEAD_MIC_HINT))
+                else:
+                    dead_since = None
+                    if dead_warned:
+                        dead_warned = False
+                        self._emit(Status("info", ""))
                 if last_level is None or now - last_level >= LEVEL_EVERY_S:
                     last_level = now
                     dbfs, clip = level(item)

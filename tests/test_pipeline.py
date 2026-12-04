@@ -536,3 +536,28 @@ def test_copula_after_forced_cut_is_glued(pipes):
     p.start_live()
     feed(mics[0]); feed(mics[0])
     assert _finals_of(p, 1) == ["중요한 것은 독자의 관점입니다 그래서 이렇게 씁니다"]
+
+
+def test_mic_giving_only_zeros_shows_permission_hint_then_clears(pipes):
+    from sukpago.pipeline import DEAD_MIC_HINT
+
+    p, *_, mics = pipes()
+    p.start_live()
+    feed(mics[0])
+    assert isinstance(p.events.get(timeout=TIMEOUT), MicLevel)  # 첫 조각을 t=0에 처리한 뒤 시간을 넘긴다
+    p._clock.t = 3.5
+    feed(mics[0])
+    assert next_event(p) == Status("mic_error", DEAD_MIC_HINT)
+    mics[0].on_samples(np.full(1600, 0.01, dtype=np.float32))
+    assert next_event(p) == Status("info", "")
+
+
+def test_quiet_but_nonzero_mic_is_not_reported(pipes):
+    p, *_, mics = pipes()
+    p.start_live()
+    mics[0].on_samples(np.full(1600, 1e-4, dtype=np.float32))
+    assert isinstance(p.events.get(timeout=TIMEOUT), MicLevel)
+    p._clock.t = 5.0
+    mics[0].on_samples(np.full(1600, 1e-4, dtype=np.float32))
+    with pytest.raises(queue.Empty):
+        next_event(p)
